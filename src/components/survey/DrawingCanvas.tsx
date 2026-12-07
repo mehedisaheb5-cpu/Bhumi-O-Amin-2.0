@@ -104,6 +104,8 @@ export const DrawingCanvas: React.FC<{ lang?: Language; printRef?: { current: ((
   const [dividerTool, setDividerTool] = useState<'solid' | 'dotted' | null>(null);
   /** প্রিভিউ ২০, ঠিক ৪ — রঙের প্যালেট বন্ধ থাকে; রঙের আইকনে ট্যাপ করলে খোলে */
   const [colorsOpen, setColorsOpen] = useState(false);
+  /** প্রিভিউ ২৪ — দাগের মেনু (প্লেইন / ডটেড) বন্ধ থাকে; দাগ আইকনে ট্যাপ করলে খোলে */
+  const [dividerMenuOpen, setDividerMenuOpen] = useState(false);
   const cardDrag = useRef<{ id:string; sx:number; sy:number; ox:number; oy:number; moved:boolean }|null>(null);
   const resizeDrag = useRef<{ id:string; sx:number; sy:number; sw:number; sh:number }|null>(null);
 
@@ -562,13 +564,11 @@ export const DrawingCanvas: React.FC<{ lang?: Language; printRef?: { current: ((
     const clone = svg.cloneNode(true) as SVGSVGElement;
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     clone.removeAttribute('style');
-    clone.setAttribute('width', '900');
-    clone.setAttribute('height', '900');
     const data = new XMLSerializer().serializeToString(clone);
     const w = window.open('', '_blank');
     if (!w) return;
     w.document.write(
-      `<!doctype html><html><head><meta charset="utf-8"><title>ভূমি ও আমিন — নকশা</title>` +
+      `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ভূমি ও আমিন — নকশা</title>` +
       `<style>@font-face{font-family:'Noto Sans Bengali';font-style:normal;font-weight:100 900;font-display:swap;src:url('${notoBengaliFontUrl}') format('woff2');unicode-range:U+0951-0952,U+0964-0965,U+0980-09FE,U+1CD0,U+1CD2,U+1CD5-1CD6,U+1CD8,U+1CE1,U+1CEA,U+1CED,U+1CF2,U+1CF5-1CF7,U+200C-200D,U+20B9,U+25CC,U+A8F1,U+11DF0-11DF1}@font-face{font-family:'Noto Sans Bengali';font-style:normal;font-weight:100 900;font-display:swap;src:url('${notoLatinFontUrl}') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}body{margin:0;font-family:'Noto Sans Bengali',sans-serif}svg{width:100%;height:auto;font-family:'Noto Sans Bengali',sans-serif}.foot{padding:8px 12px;font-size:11px;color:#334155;border-top:1px solid #e2e8f0}</style></head><body>` +
       data +
       `<div class="foot">এই ফলাফল আনুমানিক ও সহায়ক। সরকারি সার্ভে, নামজারি বা আদালতের জন্য নিবন্ধিত সার্ভেয়ার/ভূমি অফিসের যাচাই আবশ্যক।</div>` +
@@ -645,28 +645,6 @@ export const DrawingCanvas: React.FC<{ lang?: Language; printRef?: { current: ((
   };
   const resizeUp=()=>{ resizeDrag.current=null; };
 
-  const handleComplete=()=>{
-    const pls=polygonsMemo;
-    if(!pls.length){ setHint('আগে চার দাগে প্লট বন্ধ করুন।'); window.setTimeout(()=> setHint(null),2500); return; }
-    let done=0;
-    for(const pl of pls){
-      const m=plotMeta(pl.id);
-      if(m.completed) continue;
-      const area=plotArea(pl);
-      // auto dag number if empty: next serial
-      let dag=m.dagNo;
-      if(!dag){
-        const used=new Set(plotMetas.map(x=> x.dagNo).filter(Boolean));
-        let n=1; while(used.has(String(n))) n++; dag=String(n);
-      }
-      setPlotMeta(pl.id,{ completed:true, dagNo: dag });
-      done++;
-      // persist to report-like hint: area already via plotArea, but we save hint
-      if(area) setHint(`প্লট ${dag} সম্পন্ন — ${area.decimal.toFixed(2)} শতক / ${(area.sqft/720).toFixed(2)} কাঠা রিপোর্টে সেভ হলো`);
-    }
-    if(done) window.setTimeout(()=> setHint(null),3500);
-    else { setHint('সব প্লট ইতিমধ্যে সম্পন্ন ✓'); window.setTimeout(()=> setHint(null),2000); }
-  };
 
   /* ---------------- নিচে টেনে মোছা (২৫ নভেম্বর) ----------------
      মুছার পটি ক্যানভাসের নিচে (মোট বারের ঠিক ওপরে) বসে — রেন্ডারে যে
@@ -1339,6 +1317,27 @@ export const DrawingCanvas: React.FC<{ lang?: Language; printRef?: { current: ((
           </button>
         ) : (
           <div className="rounded-xl bg-white/75 backdrop-blur-md border border-slate-300/80 shadow-lg p-0.5">
+            {/* দাগের মেনু — দাগ আইকনে ট্যাপ করলে খোলে (প্রিভিউ ২৪) */}
+            {dividerMenuOpen && (
+              <div className="grid grid-cols-1 gap-0.5 pb-0.5 text-[10px] font-semibold leading-none">
+                <button
+                  onClick={() => { pickDividerTool('solid'); setDividerMenuOpen(false); }}
+                  className={`h-11 rounded-lg flex items-center justify-center gap-1.5 ${dividerTool === 'solid' ? 'bg-emerald-700 text-white shadow' : 'bg-white/70 text-slate-700'}`}
+                  title="প্লেইন দাগ — তৈরি প্লটের এক কিনারা থেকে আরেক কিনারায় টানুন"
+                >
+                  <span className="block w-[18px] h-[3px] bg-current rounded-full" />
+                  <span>প্লেইন দাগ</span>
+                </button>
+                <button
+                  onClick={() => { pickDividerTool('dotted'); setDividerMenuOpen(false); }}
+                  className={`h-11 rounded-lg flex items-center justify-center gap-1.5 ${dividerTool === 'dotted' ? 'bg-emerald-700 text-white shadow' : 'bg-white/70 text-slate-700'}`}
+                  title="ডটেড দাগ — তৈরি প্লটের এক কিনারা থেকে আরেক কিনারায় টানুন"
+                >
+                  <span className="block w-[18px] border-t-[3px] border-dotted border-current" />
+                  <span>ডটেড দাগ</span>
+                </button>
+              </div>
+            )}
             <div className="grid grid-cols-4 gap-0.5 w-[12.5rem] text-[10px] font-semibold leading-none">
               <button onClick={undo} disabled={!segments.length && !deletedStack.length} className="h-11 rounded-lg bg-white/70 text-slate-800 flex flex-col items-center justify-center gap-0.5 disabled:opacity-70 disabled:bg-slate-100"><span className="text-base leading-none">↶</span><span>ফেরান</span></button>
               <button onClick={redo} disabled={!redoStack.length} className="h-11 rounded-lg bg-white/70 text-slate-800 flex flex-col items-center justify-center gap-0.5 disabled:opacity-70 disabled:bg-slate-100"><span className="text-base leading-none">↷</span><span>আবার</span></button>
@@ -1351,7 +1350,20 @@ export const DrawingCanvas: React.FC<{ lang?: Language; printRef?: { current: ((
               ><span className="text-base leading-none">✕</span><span>বন্ধ</span></button>
 
               <button onClick={() => { if (sel) { setLabelInput(sel.label ?? ''); setLabelColor(sel.color || activeColor); setMenu({ kind: 'label', id: sel.id }); } else { setHint('আগে একটা দাগে ট্যাপ করুন, তারপর Aa চাপুন।'); window.setTimeout(() => setHint(null), 3000); } }} className="h-11 rounded-lg bg-sky-50/80 text-sky-900 flex flex-col items-center justify-center gap-0.5 disabled:opacity-70"><span className="text-base leading-none">Aa</span><span>লেখা</span></button>
-              <button onClick={handleComplete} className="h-11 rounded-lg bg-blue-600 text-white flex flex-col items-center justify-center gap-0.5 shadow" title="ড্রয়িং কমপ্লিট ✓"><span className="text-base leading-none">✓</span><span>সম্পন্ন</span></button>
+              {/* দাগ — ট্যাপে প্লেইন / ডটেড দাগের মেনু খোলে (প্রিভিউ ২৪; আগে এখানে নীল ✓ সম্পন্ন ছিল) */}
+              <button
+                onClick={() => setDividerMenuOpen((v) => !v)}
+                className={`h-11 rounded-lg flex flex-col items-center justify-center gap-0.5 ${dividerTool ? 'bg-emerald-700 text-white shadow' : 'bg-white/70 text-slate-700'}`}
+                title="দাগ — ট্যাপ করলে প্লেইন / ডটেড দাগ বেছে নিন"
+                aria-label="দাগ"
+              >
+                {dividerTool === 'dotted' ? (
+                  <span className="block w-[18px] border-t-[3px] border-dotted border-current -rotate-45" />
+                ) : (
+                  <span className="block w-[18px] h-[3px] bg-current rounded-full -rotate-45" />
+                )}
+                <span>দাগ</span>
+              </button>
               <button
                 onClick={() => setColorsOpen((v) => !v)}
                 className={`h-11 rounded-lg flex flex-col items-center justify-center gap-0.5 ${colorsOpen ? 'bg-emerald-100 ring-1 ring-emerald-700' : 'bg-white/70'}`}
@@ -1371,26 +1383,6 @@ export const DrawingCanvas: React.FC<{ lang?: Language; printRef?: { current: ((
                 className="h-11 rounded-lg bg-white/70 text-slate-600 flex flex-col items-center justify-center gap-0.5"
                 title="সব মুছে ফেলুন"
               ><span className="text-base leading-none">⟳</span><span>সব মুছুন</span></button>
-            </div>
-
-            {/* বিভাজক দাগ — তৈরি প্লটের ওপর টেনে ভাগ করুন (প্রিভিউ ২০, ঠিক ৪) */}
-            <div className="grid grid-cols-2 gap-0.5 pt-0.5 text-[10px] font-semibold leading-none">
-              <button
-                onClick={() => pickDividerTool('solid')}
-                className={`h-11 rounded-lg flex flex-col items-center justify-center gap-0.5 ${dividerTool === 'solid' ? 'bg-emerald-700 text-white shadow' : 'bg-white/70 text-slate-700'}`}
-                title="সোজা দাগ — তৈরি প্লটের এক কিনারা থেকে আরেক কিনারায় টানুন"
-              >
-                <span className="block w-[3px] h-[16px] bg-current rounded-full" />
-                <span>সোজা দাগ</span>
-              </button>
-              <button
-                onClick={() => pickDividerTool('dotted')}
-                className={`h-11 rounded-lg flex flex-col items-center justify-center gap-0.5 ${dividerTool === 'dotted' ? 'bg-emerald-700 text-white shadow' : 'bg-white/70 text-slate-700'}`}
-                title="ডটেড দাগ — তৈরি প্লটের এক কিনারা থেকে আরেক কিনারায় টানুন"
-              >
-                <span className="block w-[3px] h-[16px] border-l-[3px] border-dotted border-current" />
-                <span>ডটেড দাগ</span>
-              </button>
             </div>
 
             {/* রঙের তালিকা বন্ধ থাকে; রঙের আইকনে ট্যাপ করলে খোলে */}
