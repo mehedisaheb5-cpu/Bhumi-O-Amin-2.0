@@ -34,6 +34,15 @@ import {
 import { ReportDocumentA4 } from './ReportDocumentA4';
 import { ReportEditorModal } from './ReportEditorModal';
 import { ReportListView } from './ReportListView';
+import {
+  FIGURE_SIZES,
+  loadStep7,
+  saveStep7,
+  unitsFromBigha,
+  unitsFromDecimal,
+  unitsFromKatha,
+  type Step7Data,
+} from '../../lib/reportStep7';
 import { formatNumberByLang } from '../../lib/land-units';
 import { printWithNoto } from '../../lib/print-utils';
 import { useAuth } from '../../contexts/AuthContext';
@@ -187,6 +196,27 @@ export const SurveyReportScreen: React.FC<SurveyReportScreenProps> = ({
 
   // Share toast
   const [shareMsg, setShareMsg] = useState<string | null>(null);
+
+  // ধাপ ৭ — ৩ ধাপের ফ্লো: তথ্য দিন → দেখুন → পাঠান।
+  // ডিফল্ট 'দেখুন' — রিপোর্ট খুললেই রিপোর্ট দেখায় (আগের আচরণ); তথ্যের ফর্ম এক ট্যাপ দূরে।
+  const [step, setStep] = useState<'form' | 'view' | 'send'>('view');
+  const [viewPage, setViewPage] = useState<1 | 2 | 3>(1);
+  const [step7, setStep7] = useState<Step7Data | null>(() => (currentReport ? loadStep7(currentReport) : null));
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
+
+  // রিপোর্ট বদলালে ধাপ ৭-এর তথ্য আবার লোড; বদলালে অটো-সেভ (ফোনের localStorage-এ)
+  useEffect(() => {
+    if (currentReport) setStep7(loadStep7(currentReport));
+    else setStep7(null);
+  }, [currentReport?.id]);
+  useEffect(() => {
+    if (step7 && currentReport) saveStep7(currentReport.id, step7);
+  }, [step7, currentReport?.id]);
+
+  const updateStep7 = (patch: Partial<Step7Data>) => {
+    setStep7((prev) => (prev ? { ...prev, ...patch } : prev));
+  };
 
   // Currently selected survey object
   const activeSurvey = useMemo(() => {
@@ -360,6 +390,110 @@ export const SurveyReportScreen: React.FC<SurveyReportScreenProps> = ({
     setCurrentReport(report);
     setSelectedSurveyId(report.surveyId);
     setActiveTab('preview');
+  };
+
+  // ধাপ ৭ — পাঠান: PNG / PDF ডাউনলোড / শেয়ার।
+  // report-export dynamic import-এ আসে (শুধু পাঠান চাপলেই লোড হয়) — চালুর
+  // চাঙ্কে আসে না, তাই সার্কুলার-চাঙ্কের ঝুঁকি নেই।
+  const handleExportPng = async () => {
+    if (!currentReport || exportBusy) return;
+    setExportBusy(true);
+    setExportMsg(isBn ? 'PNG তৈরি হচ্ছে…' : 'Preparing PNG…');
+    try {
+      const mod = await import('../../lib/report-export');
+      const pngs = await mod.reportPagesToPngs(2);
+      pngs.forEach((b, i) => mod.downloadBlob(b, mod.reportFileName(currentReport.reportNumber, 'png', i + 1)));
+      setExportMsg(
+        isBn ? `PNG ডাউনলোড হয়েছে ✓ (${pngs.length} পাতা)` : `PNG downloaded ✓ (${pngs.length} pages)`
+      );
+    } catch {
+      setExportMsg(isBn ? 'PNG হয়নি — আবার চেষ্টা করুন' : 'PNG failed — try again');
+    } finally {
+      setExportBusy(false);
+      setTimeout(() => setExportMsg(null), 4000);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    if (!currentReport || exportBusy) return;
+    setExportBusy(true);
+    setExportMsg(isBn ? 'PDF তৈরি হচ্ছে…' : 'Preparing PDF…');
+    try {
+      const mod = await import('../../lib/report-export');
+      const blob = await mod.reportToPdfBlob(2);
+      mod.downloadBlob(blob, mod.reportFileName(currentReport.reportNumber, 'pdf'));
+      setExportMsg(isBn ? 'PDF ডাউনলোড হয়েছে ✓' : 'PDF downloaded ✓');
+    } catch {
+      setExportMsg(isBn ? 'PDF হয়নি — আবার চেষ্টা করুন' : 'PDF failed — try again');
+    } finally {
+      setExportBusy(false);
+      setTimeout(() => setExportMsg(null), 4000);
+    }
+  };
+
+  const handleSharePdf = async () => {
+    if (!currentReport || exportBusy) return;
+    setExportBusy(true);
+    setExportMsg(isBn ? 'শেয়ার তৈরি হচ্ছে…' : 'Preparing share…');
+    try {
+      const mod = await import('../../lib/report-export');
+      const blob = await mod.reportToPdfBlob(2);
+      const file = new File([blob], mod.reportFileName(currentReport.reportNumber, 'pdf'), {
+        type: 'application/pdf',
+      });
+      const text = isBn
+        ? `${currentReport.reportNumber} — ${currentReport.mouza || ''} মৌজা, দাগ ${currentReport.dagNo || ''} | ভূমি ও আমিন`
+        : `${currentReport.reportNumber} | Bhumi O Amin`;
+      const outcome = await mod.shareFiles([file], 'ভূমি সার্ভে রিপোর্ট', text);
+      setExportMsg(
+        outcome === 'shared'
+          ? isBn
+            ? 'শেয়ার সম্পন্ন ✓'
+            : 'Shared ✓'
+          : outcome === 'cancelled'
+            ? null
+            : isBn
+              ? 'শেয়ার শিট খোলা যায়নি — PDF ডাউনলোড হয়েছে'
+              : 'Share sheet unavailable — PDF downloaded'
+      );
+    } catch {
+      setExportMsg(isBn ? 'শেয়ার হয়নি — আবার চেষ্টা করুন' : 'Share failed — try again');
+    } finally {
+      setExportBusy(false);
+      setTimeout(() => setExportMsg(null), 4000);
+    }
+  };
+
+  // ধাপ ১ ফর্মের ঘর (ছোট হেল্পার)
+  const fin =
+    'w-full py-2.5 px-3 bg-white rounded-xl border border-slate-300 text-[15px] font-semibold text-slate-800 focus:outline-hidden focus:ring-1 focus:ring-[#065f46]';
+  const field = (
+    label: string,
+    value: string,
+    onChange: (v: string) => void,
+    opts?: { dataS7?: string; inputMode?: 'decimal' | 'tel' | 'text'; type?: string }
+  ) => (
+    <label className="block min-w-0">
+      <span className="block text-xs font-bold text-slate-600 mb-1">{label}</span>
+      <input
+        value={value}
+        data-s7={opts?.dataS7}
+        inputMode={opts?.inputMode || 'text'}
+        type={opts?.type || 'text'}
+        onChange={(e) => onChange(e.target.value)}
+        className={fin}
+      />
+    </label>
+  );
+  const onUnit = (which: 'decimal' | 'katha' | 'bigha', v: string) => {
+    const n = parseFloat(v);
+    if (isNaN(n)) {
+      updateStep7({ units: { decimal: 0, katha: 0, bigha: 0 } });
+      return;
+    }
+    updateStep7({
+      units: which === 'decimal' ? unitsFromDecimal(n) : which === 'katha' ? unitsFromKatha(n) : unitsFromBigha(n),
+    });
   };
 
   // Handle edit from list
@@ -626,8 +760,151 @@ export const SurveyReportScreen: React.FC<SurveyReportScreenProps> = ({
                 </div>
               </div>
             ) : currentReport ? (
-              /* Case 3: Valid Survey & Report Ready */
+              /* Case 3: Valid Survey & Report Ready — ধাপ ৭: তথ্য দিন → দেখুন → পাঠান */
               <div className="space-y-4">
+                {/* ধাপ ৭ টগল */}
+                <div className="flex items-center gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200 shadow-xs print:hidden">
+                  {(
+                    [
+                      ['form', '১. তথ্য দিন'],
+                      ['view', '২. দেখুন'],
+                      ['send', '৩. পাঠান'],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <button
+                      key={k}
+                      data-step={k}
+                      onClick={() => setStep(k)}
+                      className={`flex-1 min-h-[48px] px-2 rounded-lg font-bold text-[15px] transition active:scale-95 ${
+                        step === k ? 'bg-[#065f46] text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {step === 'form' && step7 ? (
+                  /* ধাপ ১ — তথ্য দিন ও যাচাই করুন */
+                  <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-5 print:hidden">
+                    <div>
+                      <h3 className="text-base font-black text-slate-900">তথ্য দিন ও যাচাই করুন</h3>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        পরিমাপ শুরু করার আগে এই তথ্যগুলো আগে দিতে হবে — পরে যেকোনো তথ্য বদলানো যাবে।
+                      </p>
+                    </div>
+
+                    {/* সার্ভেয়ার — হেডিং (#১১২): আমিন সাহেব / ব্যবহারকারীর নাম, ঠিকানা, ফোন */}
+                    <section className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+                      <h4 className="text-sm font-black text-[#065f46]">সার্ভেয়ারের তথ্য — হেডিং-এ দেখাবে</h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {field('নাম', step7.surveyor.name, (v) =>
+                          updateStep7({ surveyor: { ...step7.surveyor, name: v } }), { dataS7: 'surveyor-name' })}
+                        {field('ফোন নাম্বার', step7.surveyor.phone, (v) =>
+                          updateStep7({ surveyor: { ...step7.surveyor, phone: v } }), { dataS7: 'surveyor-phone', inputMode: 'tel' })}
+                      </div>
+                      {field('ঠিকানা', step7.surveyor.address, (v) =>
+                        updateStep7({ surveyor: { ...step7.surveyor, address: v } }), { dataS7: 'surveyor-address' })}
+                    </section>
+
+                    {/* ১ · গ্রাহকের তথ্য */}
+                    <section className="space-y-3">
+                      <h4 className="text-sm font-black text-slate-900">১ · গ্রাহকের তথ্য</h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {field('গ্রাহকের নাম', step7.client.name, (v) =>
+                          updateStep7({ client: { ...step7.client, name: v } }), { dataS7: 'client-name' })}
+                        {field('ফোন নাম্বার', step7.client.phone, (v) =>
+                          updateStep7({ client: { ...step7.client, phone: v } }), { dataS7: 'client-phone', inputMode: 'tel' })}
+                      </div>
+                      {field('ঠিকানা', step7.client.address, (v) =>
+                        updateStep7({ client: { ...step7.client, address: v } }), { dataS7: 'client-address' })}
+                    </section>
+
+                    {/* ২ · জমির তথ্য */}
+                    <section className="space-y-3">
+                      <h4 className="text-sm font-black text-slate-900">২ · জমির তথ্য</h4>
+                      <div className="grid grid-cols-2 gap-3">
+                        {field('মৌজা', step7.land.mouza, (v) =>
+                          updateStep7({ land: { ...step7.land, mouza: v } }), { dataS7: 'land-mouza' })}
+                        {field('খতিয়ান নং', step7.land.khatianNo, (v) =>
+                          updateStep7({ land: { ...step7.land, khatianNo: v } }), { dataS7: 'land-khatian' })}
+                        {field('দাগ নং', step7.land.dagNo, (v) =>
+                          updateStep7({ land: { ...step7.land, dagNo: v } }), { dataS7: 'land-dag' })}
+                        {field('দলিল নং', step7.land.deedNo, (v) =>
+                          updateStep7({ land: { ...step7.land, deedNo: v } }), { dataS7: 'land-deed' })}
+                      </div>
+                    </section>
+
+                    {/* ৩ · জমির পরিমাণ — একটায় লিখলে বাকি দুটো হিসাব হয় */}
+                    <section className="space-y-3">
+                      <h4 className="text-sm font-black text-slate-900">৩ · জমির পরিমাণ</h4>
+                      <div className="grid grid-cols-3 gap-3">
+                        {field('শতাংশ', step7.units.decimal ? String(step7.units.decimal) : '', (v) =>
+                          onUnit('decimal', v), { dataS7: 'units-decimal', inputMode: 'decimal' })}
+                        {field('কাঠা', step7.units.katha ? String(step7.units.katha) : '', (v) =>
+                          onUnit('katha', v), { dataS7: 'units-katha', inputMode: 'decimal' })}
+                        {field('বিঘা', step7.units.bigha ? String(step7.units.bigha) : '', (v) =>
+                          onUnit('bigha', v), { dataS7: 'units-bigha', inputMode: 'decimal' })}
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        {formatNumberByLang(step7.units.decimal || 0, lang)} শতাংশ ={' '}
+                        {formatNumberByLang(step7.units.katha || 0, lang)} কাঠা ={' '}
+                        {formatNumberByLang(step7.units.bigha || 0, lang)} বিঘা — একটায় লিখলে বাকি দুটো হিসাব হয়ে
+                        ভরে যায়
+                      </p>
+                    </section>
+
+                    <button
+                      onClick={() => setStep('view')}
+                      className="w-full min-h-[52px] rounded-xl bg-[#065f46] text-white font-bold text-[15px] hover:bg-[#054a37] transition active:scale-95"
+                    >
+                      ঠিক আছে, দেখুন →
+                    </button>
+                  </div>
+                ) : step === 'send' ? (
+                  /* ধাপ ৩ — পাঠান */
+                  <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-4 print:hidden">
+                    <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                      <CheckCircle className="w-5 h-5 text-[#065f46]" />
+                      <span>✓ রিপোর্ট তৈরি — {currentReport.reportNumber}</span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3">
+                      <button
+                        data-send="png"
+                        onClick={handleExportPng}
+                        disabled={exportBusy}
+                        className="min-h-[56px] rounded-xl bg-white border-2 border-[#065f46] text-[#065f46] font-bold text-[15px] hover:bg-emerald-50 transition active:scale-95 disabled:opacity-50"
+                      >
+                        PNG ডাউনলোড — ছবি হিসেবে গ্যালারিতে
+                      </button>
+                      <button
+                        data-send="pdf"
+                        onClick={handleExportPdf}
+                        disabled={exportBusy}
+                        className="min-h-[56px] rounded-xl bg-white border-2 border-[#065f46] text-[#065f46] font-bold text-[15px] hover:bg-emerald-50 transition active:scale-95 disabled:opacity-50"
+                      >
+                        PDF ডাউনলোড — A4, প্রিন্টের জন্য
+                      </button>
+                      <button
+                        data-send="share"
+                        onClick={handleSharePdf}
+                        disabled={exportBusy}
+                        className="min-h-[56px] rounded-xl bg-emerald-700 text-white font-bold text-[15px] hover:bg-emerald-800 transition active:scale-95 disabled:opacity-50"
+                      >
+                        শেয়ার করুন — WhatsApp, Messenger, ইমেইল
+                      </button>
+                    </div>
+                    {exportMsg && (
+                      <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-semibold py-2.5 px-4 rounded-xl text-center">
+                        {exportMsg}
+                      </div>
+                    )}
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      প্রিন্ট / Save as PDF করতে উপরের টুলবারের &quot;প্রিন্ট / PDF&quot; বাটনও ব্যবহার করতে পারেন।
+                    </p>
+                  </div>
+                ) : (
+                  <>
                 {/* Print Guidance Note Bar */}
                 <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-white rounded-xl border border-slate-200 shadow-xs print:hidden">
                   <div className="flex items-center gap-2 text-slate-600 min-w-0 flex-1">
@@ -662,14 +939,67 @@ export const SurveyReportScreen: React.FC<SurveyReportScreenProps> = ({
                   #report-printable-area .print-hidden > span > button:first-of-type { display: none !important; }
                 `}</style>
 
+                {/* পাতা ট্যাব + চিত্রের আকার (পাতা ৩-এ) */}
+                <div className="flex flex-wrap items-center gap-2 print:hidden">
+                  <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-xs">
+                    {(
+                      [
+                        [1, 'পাতা ১ · তথ্য'],
+                        [2, 'পাতা ২ · পরিমাপ'],
+                        [3, 'পাতা ৩ · চিত্র'],
+                      ] as const
+                    ).map(([p, label]) => (
+                      <button
+                        key={p}
+                        data-page-tab={p}
+                        onClick={() => setViewPage(p)}
+                        className={`min-h-[44px] px-3 rounded-lg font-bold text-sm transition active:scale-95 ${
+                          viewPage === p ? 'bg-[#065f46] text-white' : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {viewPage === 3 && step7 && (
+                    <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-xs">
+                      <span className="text-xs font-bold text-slate-600 px-2">চিত্রের আকার:</span>
+                      {FIGURE_SIZES.map((s) => (
+                        <button
+                          key={s.id}
+                          data-fig-size={s.id}
+                          onClick={() => updateStep7({ figureSize: s.id })}
+                          className={`min-h-[44px] px-3 rounded-lg font-bold text-sm transition active:scale-95 ${
+                            step7.figureSize === s.id
+                              ? 'bg-[#065f46] text-white'
+                              : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {s.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 {/* A4 Paper Document Container */}
                 <div
                   className={`w-full overflow-x-auto pb-8 print:p-0 print:overflow-visible ${
                     zoomLevel === 'fit' ? 'flex justify-center' : 'report-zoom-100 block'
                   }`}
                 >
-                  <ReportDocumentA4 report={currentReport} lang={lang} />
+                  {step7 ? (
+                    <ReportDocumentA4
+                      report={currentReport}
+                      lang={lang}
+                      step7={step7}
+                      onStep7Change={updateStep7}
+                      viewPage={viewPage}
+                    />
+                  ) : null}
                 </div>
+                  </>
+                )}
               </div>
             ) : null}
           </div>

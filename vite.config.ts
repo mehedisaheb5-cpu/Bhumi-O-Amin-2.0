@@ -89,6 +89,14 @@ export default defineConfig(() => {
       rollupOptions: {
         output: {
           manualChunks(id) {
+            // Vite-র dynamic-import preload helper — vendor-এ না রাখলে Rollup
+            // এটাকে survey-mouza চাঙ্কে বসায়, আর তখন vendor ↔ survey-mouza
+            // সার্কুলার চাঙ্ক হয় (ধাপ ৭-এ jspdf dynamic import যোগ হওয়ার পর
+            // দেখা গেছে: vendor -> survey-mouza -> vendor-firebase -> vendor)।
+            if (id.includes('vite/preload-helper')) return 'vendor';
+            // Vite-র commonjs helper — vendor-এ না রাখলে vendor-react চাঙ্কে
+            // যায়, আর তখন vendor ↔ vendor-react সার্কুলার হয় (একই কারণ)।
+            if (id.includes('commonjsHelpers')) return 'vendor';
             if (id.includes('node_modules')) {
               if (id.includes('leaflet')) return 'vendor-leaflet';
               if (id.includes('firebase')) return 'vendor-firebase';
