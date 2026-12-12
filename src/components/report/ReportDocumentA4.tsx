@@ -14,6 +14,7 @@ import {
   ftToFtIn,
   loadStep7,
   saveStep7,
+  unitsFromDecimal,
   type MeasureType,
   type Step7Data,
 } from '../../lib/reportStep7';
@@ -120,7 +121,8 @@ export const ReportDocumentA4: React.FC<Props> = ({ report, lang, step7: step7Pr
     const out: { key: string; x: number; y: number; ang: number; txt: string; onLine: boolean }[] = [];
     const seen = new Set<string>();
     const midKey = (a: any, b: any) => [Math.round((a.x + b.x) / 2), Math.round((a.y + b.y) / 2)].join(',');
-    // দুই প্লটের মাঝের (যৌথ) দাগ — লেখা দাগের ঠিক উপরে বসে (সাদা আভায়), কোনো প্লটের ভেতরে ঢোকে না
+    // দুই প্লটের মাঝের (যৌথ) দাগ — লেখা দাগের ঠিক উপরে বসে (সাদা আভায়), কোনো প্লটের ভেতরে ঢোকে না;
+    // তবে মাঝখানে বসলে সরু প্লটের লেখা ঢেকে যায় বলে প্রান্তের দিকে সরানো হয় (নিচে put-এ)
     const useCount = new Map<string, number>();
     for (const pl of plots as any[])
       pl.pts.forEach((pt: any, i: number) => {
@@ -141,6 +143,7 @@ export const ReportDocumentA4: React.FC<Props> = ({ report, lang, step7: step7Pr
       // বাহুর টেবিলের ওভাররাইড (প্রথম প্লটের বাহুতেই)
       const shownLen = dir && step7.sides[dir] != null ? step7.sides[dir]! : len;
       if (!(shownLen > 0)) return;
+      const labelTxt = ftInTxt(shownLen);
       const mx = (a.x + b.x) / 2,
         my = (a.y + b.y) / 2;
       const dx = b.x - a.x,
@@ -152,12 +155,29 @@ export const ReportDocumentA4: React.FC<Props> = ({ report, lang, step7: step7Pr
         nx = -nx;
         ny = -ny;
       } // বাইরের দিকে
-      const off = (useCount.get(k) || 0) > 1 ? 0 : fs.gap + fs.side * 0.55;
+      const shared = (useCount.get(k) || 0) > 1;
+      const off = shared ? 0 : fs.gap + fs.side * 0.55;
+      // যৌথ দাগ (দুই প্লটের মাঝের): লেখা দাগের মাঝখানে বসলে সরু প্লটের
+      // দাগ-নম্বর/শতাংশ লেখার সঙ্গে মিশে যায় — তাই দাগের উপরের/বামের
+      // প্রান্তের দিকে সরিয়ে বসাই (দাগের উপরেই থাকে, শুধু জায়গা বদলায়)
+      let lx = mx,
+        ly = my;
+      if (shared) {
+        const labelHalf = labelTxt.length * fs.side * 0.25;
+        const shift = Math.min(L * 0.3, Math.max(0, L / 2 - labelHalf - 2));
+        if (shift > 0) {
+          const ux = dx / L,
+            uy = dy / L;
+          const s = Math.abs(dy) >= Math.abs(dx) ? (dy >= 0 ? -1 : 1) : dx >= 0 ? -1 : 1;
+          lx = mx + ux * s * shift;
+          ly = my + uy * s * shift;
+        }
+      }
       let ang = (Math.atan2(dy, dx) * 180) / Math.PI;
       if (ang > 90) ang -= 180;
       if (ang < -90) ang += 180;
       if (Math.abs(Math.abs(ang) - 90) < 45) ang = -90; // খাড়া বাহু সব এক দিকে (−90°, নিচ থেকে ওপরে)
-      out.push({ key: k, x: mx + nx * off, y: my + ny * off, ang, txt: ftInTxt(shownLen), onLine: off === 0 });
+      out.push({ key: k, x: lx + nx * off, y: ly + ny * off, ang, txt: labelTxt, onLine: off === 0 });
     };
     if (plots.length) {
       for (let pi = 0; pi < plots.length; pi++) {
@@ -280,8 +300,18 @@ export const ReportDocumentA4: React.FC<Props> = ({ report, lang, step7: step7Pr
   }, []);
 
   const u = step7.units;
-  const sqftTotal = report.areaSqFt > 0 ? report.areaSqFt : roundClean(u.decimal * 435.6, 0);
-  const kg = decimalToKaniGonda(u.decimal);
+  // ফর্মের মোট ০/খালি হলে চিত্রের হিসাব (totalDec) ব্যবহার করি — পাতা ১ ও পাতা ৩-এর মোট মিলবে;
+  // ফর্মে সংখ্যা লেখা থাকলে ফর্মেরটাই থাকবে (বদলাবে না)
+  const formUnitsEmpty = !(u.decimal > 0) && !(u.katha > 0) && !(u.bigha > 0);
+  const totalDecNum = parseFloat(totalDec) || 0;
+  const effUnits = formUnitsEmpty && totalDecNum > 0 ? unitsFromDecimal(totalDecNum) : u;
+  const sqftTotal =
+    formUnitsEmpty && totalDecNum > 0
+      ? roundClean(totalDecNum * 435.6, 0)
+      : report.areaSqFt > 0
+        ? report.areaSqFt
+        : roundClean(u.decimal * 435.6, 0);
+  const kg = decimalToKaniGonda(effUnits.decimal);
   const figPct = FIGURE_SIZE_PCT[step7.figureSize];
   const figAspect = (bounds.maxX - bounds.minX) / Math.max(1, bounds.maxY - bounds.minY);
   const pageTopBar = (pageNo: string) => (
@@ -602,11 +632,11 @@ export const ReportDocumentA4: React.FC<Props> = ({ report, lang, step7: step7Pr
             >
               <div style={{ fontSize: 11, color: '#475569' }}>মোট পরিমাণ</div>
               <div style={{ fontSize: 18, fontWeight: 900, color: '#b91c1c', marginTop: 2 }}>
-                {formatNumberByLang(roundClean(u.decimal, 2), lang)} শতাংশ
+                {formatNumberByLang(roundClean(effUnits.decimal, 2), lang)} শতাংশ
               </div>
               <div style={{ fontSize: 11, color: '#334155', marginTop: 2 }}>
-                {formatNumberByLang(roundClean(u.katha, 2), lang)} কাঠা ·{' '}
-                {formatNumberByLang(roundClean(u.bigha, 2), lang)} বিঘা
+                {formatNumberByLang(roundClean(effUnits.katha, 2), lang)} কাঠা ·{' '}
+                {formatNumberByLang(roundClean(effUnits.bigha, 2), lang)} বিঘা
               </div>
               <div style={{ fontSize: 11, color: '#334155' }}>
                 {formatNumberByLang(Math.round(sqftTotal), lang)} বর্গফুট · {formatNumberByLang(kg.kani, lang)} কানি{' '}
