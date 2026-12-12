@@ -110,11 +110,33 @@ export const ReportDocumentA4: React.FC<Props> = ({ report, lang, step7: step7Pr
     const span = Math.max(40, rawBox.maxX - rawBox.minX, rawBox.maxY - rawBox.minY);
     return { side: span * 0.042, dag: span * 0.06, dec: span * 0.05, gap: span * 0.03, stroke: span * 0.006 };
   }, [rawBox]);
+  /** দৃশ্যমান প্লটগুলোর বাউন্ডিং বক্স — মুছে যাওয়া প্লটের দাগ চিত্রে না থাকলেও
+   *  সব সেগমেন্টের বাউন্ডিং বক্স (rawBox) পুরনো জায়গা ধরে রাখে, তাই চিত্র
+   *  নিচে সরে যায়; দৃশ্যমান প্লটেই ফিট করলে চিত্র ফ্রেমের সেন্টারে আসে।
+   *  সব দাগই কোনো না কোনো প্লটে থাকলে (৩-প্লটের ক্ষেত্রে) rawBox-এর সমান — আগের মতোই দেখায়।
+   *  প্লট না থাকলে (শুধু দাগ) আগের rawBox-ই থাকে। */
+  const visibleBox = useMemo(() => {
+    if (!plots.length) return rawBox;
+    let minX = Infinity,
+      maxX = -Infinity,
+      minY = Infinity,
+      maxY = -Infinity;
+    for (const pl of plots as any[]) {
+      for (const pt of pl.pts as any[]) {
+        minX = Math.min(minX, pt.x);
+        maxX = Math.max(maxX, pt.x);
+        minY = Math.min(minY, pt.y);
+        maxY = Math.max(maxY, pt.y);
+      }
+    }
+    if (!isFinite(minX) || !isFinite(minY)) return rawBox;
+    return { minX, maxX, minY, maxY };
+  }, [plots, rawBox]);
   const bounds = useMemo(() => {
     // বাহুর মাপের লেখা দাগের বাইরে বসে — তার জায়গা রাখি
     const pad = fs.gap + fs.side * 1.6;
-    return { minX: rawBox.minX - pad, maxX: rawBox.maxX + pad, minY: rawBox.minY - pad, maxY: rawBox.maxY + pad };
-  }, [rawBox, fs]);
+    return { minX: visibleBox.minX - pad, maxX: visibleBox.maxX + pad, minY: visibleBox.minY - pad, maxY: visibleBox.maxY + pad };
+  }, [visibleBox, fs]);
   /** বাহুর মাপের লেখা: দাগের মাঝ থেকে প্লটের বাইরের দিকে সরিয়ে, একই দাগ একবার।
    *  ধাপ ৭-এর বাহুর টেবিলে লেখা মান (step7.sides) থাকলে প্রথম প্লটের লেবেলে সেটাই দেখায়। */
   const sideLabels = useMemo(() => {
@@ -312,6 +334,13 @@ export const ReportDocumentA4: React.FC<Props> = ({ report, lang, step7: step7Pr
         ? report.areaSqFt
         : roundClean(u.decimal * 435.6, 0);
   const kg = decimalToKaniGonda(effUnits.decimal);
+  /** শতাংশের মান সব জায়গায় একইভাবে — ঠিক ২ ঘর (বাংলায় "১.৫০", ইংরেজিতে "1.50");
+   *  '—' যেমন আছে তেমনই থাকে। মান বদলায় না, শুধু দেখানোর ধরন একরকম হয়। */
+  const dec2 = (v: number | string): string => {
+    const n = typeof v === 'number' ? v : parseFloat(v);
+    if (isNaN(n)) return String(v);
+    return formatNumberByLang(n.toFixed(2), lang);
+  };
   const figPct = FIGURE_SIZE_PCT[step7.figureSize];
   const figAspect = (bounds.maxX - bounds.minX) / Math.max(1, bounds.maxY - bounds.minY);
   const pageTopBar = (pageNo: string) => (
@@ -407,8 +436,9 @@ export const ReportDocumentA4: React.FC<Props> = ({ report, lang, step7: step7Pr
             breakAfter: 'page',
             pageBreakInside: 'avoid',
             breakInside: 'avoid',
-            display: viewPageEff === 1 ? undefined : 'none',
+            display: viewPageEff === 1 ? 'flex' : 'none',
             flexDirection: 'column',
+            justifyContent: 'space-between',
           }}
         >
           <span
@@ -632,7 +662,7 @@ export const ReportDocumentA4: React.FC<Props> = ({ report, lang, step7: step7Pr
             >
               <div style={{ fontSize: 11, color: '#475569' }}>মোট পরিমাণ</div>
               <div style={{ fontSize: 18, fontWeight: 900, color: '#b91c1c', marginTop: 2 }}>
-                {formatNumberByLang(roundClean(effUnits.decimal, 2), lang)} শতাংশ
+                {dec2(effUnits.decimal)} শতাংশ
               </div>
               <div style={{ fontSize: 11, color: '#334155', marginTop: 2 }}>
                 {formatNumberByLang(roundClean(effUnits.katha, 2), lang)} কাঠা ·{' '}
@@ -648,7 +678,7 @@ export const ReportDocumentA4: React.FC<Props> = ({ report, lang, step7: step7Pr
           {/* স্বাক্ষর */}
           <div
             style={{
-              marginTop: 'auto',
+              marginTop: 0,
               paddingTop: 16,
               display: 'flex',
               gap: 24,
@@ -1088,7 +1118,7 @@ export const ReportDocumentA4: React.FC<Props> = ({ report, lang, step7: step7Pr
                             strokeWidth={fs.dec * 0.12}
                             paintOrder="stroke"
                           >
-                            {tafsils[idx]?.dec || '—'} শতাংশ
+                            {dec2(tafsils[idx]?.dec || '—')} শতাংশ
                           </text>
                         </g>
                       );
@@ -1167,7 +1197,7 @@ export const ReportDocumentA4: React.FC<Props> = ({ report, lang, step7: step7Pr
                 }}
               >
                 <div style={{ fontSize: 10, fontWeight: 700, color: '#14532d' }}>মোট জমির পরিমাণ</div>
-                <div style={{ fontSize: 13, fontWeight: 900, color: '#b91c1c' }}>{totalDec} শতাংশ</div>
+                <div style={{ fontSize: 13, fontWeight: 900, color: '#b91c1c' }}>{dec2(totalDec)} শতাংশ</div>
               </div>
             </div>
           </div>
